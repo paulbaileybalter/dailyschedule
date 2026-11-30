@@ -112,7 +112,7 @@ export function addWeekSheet(wb, name, week, projects, today) {
   const notes = dates.map((d) => (week.days[d] && week.days[d].note) || '');
   if (notes.some(Boolean)) {
     const r = 7 + rows + 1; ws.getRow(r).height = 48;
-    notes.forEach((n, i) => { if (!n) return; const c = ws.getCell(r, i + 1); c.value = { richText: [{ text: 'Brewer’s log\n', font: { name: FONT, size: 9, bold: true, color: { argb: MUTED } } }, { text: n, font: { name: FONT, size: 10 } }] }; c.alignment = { wrapText: true, vertical: 'top', indent: 1 }; c.fill = fill(mix(PAL.sky, 0.3)); c.border = { left: { style: 'medium', color: { argb: argb(PAL.sky) } } }; });
+    notes.forEach((n, i) => { if (!n) return; const c = ws.getCell(r, i + 1); c.value = { richText: [{ text: 'Day note\n', font: { name: FONT, size: 9, bold: true, color: { argb: MUTED } } }, { text: n, font: { name: FONT, size: 10 } }] }; c.alignment = { wrapText: true, vertical: 'top', indent: 1 }; c.fill = fill(mix(PAL.sky, 0.3)); c.border = { left: { style: 'medium', color: { argb: argb(PAL.sky) } } }; });
   }
   return ws;
 }

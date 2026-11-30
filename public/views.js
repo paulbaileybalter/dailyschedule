@@ -123,14 +123,13 @@ export function viewDay() {
 
   const projs = S.config.projects;
   const side = `<aside class="stack">
-    <section class="card c-purple"><div class="bar"></div><div class="head"><h3>Projects</h3><span class="muted" style="font-size:12px">ongoing</span></div>
+    <section class="card c-purple"><div class="bar"></div><div class="head"><h3>Projects</h3><span class="muted" style="font-size:12px">ongoing</span><span class="sp" style="flex:1"></span><button class="btn small icon pplus" data-act="proj-new" aria-label="Add a project" title="Add a project">${I.plus}</button></div>
+      <div class="addrow"><input data-keep="proj-add" data-pa placeholder="Add a project…" maxlength="300" aria-label="Add project"><button class="btn small teal" data-act="proj-add">Add</button></div>
       ${projs.map((pr) => { const on = day.tasks.some((t) => t.src === 'p:' + pr.id);
         return `<div class="proj ${pr.done ? 'done' : ''}" data-pid="${pr.id}"><button class="chk" role="checkbox" aria-checked="${pr.done}" data-act="proj-done" aria-label="Mark project complete">${pr.done ? I.check : ''}</button>
         <span class="ptxt">${esc(pr.text)}</span><button class="btn small ${on ? 'ghost' : ''}" data-act="proj-today" ${on || pr.done ? 'disabled' : ''}>${on ? 'On list ✓' : '+ Day'}</button>
         <button class="kebab" data-act="proj-menu" aria-label="Project options">${I.dots}</button></div>`; }).join('')}
-      <div class="addrow"><input data-keep="proj-add" data-pa placeholder="Add a project…" maxlength="300" aria-label="Add project"><button class="btn small teal" data-act="proj-add">Add</button></div></section>
-    <section class="card c-sky"><div class="bar"></div><div class="head"><h3>Brewer’s log</h3><span class="muted" style="font-size:12px">notes for the day</span></div>
-      <textarea class="notes" data-keep="dnote" data-dnote="${date}" placeholder="Handover notes, decisions, things to remember…" maxlength="2000" aria-label="Notes for the day">${esc(day.note)}</textarea></section></aside>`;
+</section></aside>`;
 
   return `<div class="daynav">
     <button class="nbtn" data-zone="${p}" data-act="goto" data-date="${p}" aria-label="Previous day">${I.left}<span>${shortDate(p)}</span></button>
