@@ -333,3 +333,8 @@ i.mk{display:inline-grid;width:18px;height:18px;vertical-align:middle;transform:
 .rp-days input:focus-visible+span{outline:2px solid var(--ink);outline-offset:2px}
 .pplus{width:30px;height:30px;padding:0;display:grid;place-items:center;background:var(--teal);border-color:var(--teal)}.pplus .i{width:16px;height:16px}
 .c-purple .addrow{border-top:0;border-bottom:1px solid var(--line)}
+
+.proj .grip{margin-left:0;width:16px}
+.proj.dragging{opacity:.3}
+.proj.drop-before{box-shadow:0 -3px 0 var(--teal)}.proj.drop-after{box-shadow:0 3px 0 var(--teal)}
+.ghost.proj{border-radius:10px}

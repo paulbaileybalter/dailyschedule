@@ -495,8 +495,46 @@ document.addEventListener('input', (e) => {
 
 /* ---------- drag & drop (works with mouse and touch) ---------- */
 let drag = null;
+/* ---------- drag to reorder projects ---------- */
+let pdrag = null;
 document.addEventListener('pointerdown', (e) => {
-  const grip = e.target.closest('.grip'); if (!grip || e.button > 0) return;
+  const grip = e.target.closest('.pgrip'); if (!grip || e.button > 0) return;
+  const row = grip.closest('.proj'); if (!row) return;
+  e.preventDefault(); closeMenu();
+  const r = row.getBoundingClientRect(), ghost = row.cloneNode(true);
+  ghost.classList.add('ghost'); Object.assign(ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', pointerEvents: 'none', zIndex: 200, background: '#fff' });
+  document.body.appendChild(ghost); row.classList.add('dragging'); document.body.classList.add('is-dragging');
+  pdrag = { id: row.dataset.pid, row, ghost, dx: e.clientX - r.left, dy: e.clientY - r.top, before: null };
+  S.dragging = true;
+});
+document.addEventListener('pointermove', (e) => {
+  if (!pdrag) return;
+  pdrag.ghost.style.left = e.clientX - pdrag.dx + 'px'; pdrag.ghost.style.top = e.clientY - pdrag.dy + 'px';
+  const side = pdrag.row.closest('aside'), sb = side && side.getBoundingClientRect();
+  if (sb) { if (e.clientY < sb.top + 36) side.scrollTop -= 10; else if (e.clientY > sb.bottom - 36) side.scrollTop += 10; }
+  document.querySelectorAll('.proj.drop-before,.proj.drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+  const rows = [...document.querySelectorAll('.proj:not(.dragging)')]; pdrag.before = null;
+  let k = rows.length;
+  for (let i = 0; i < rows.length; i++) { const b = rows[i].getBoundingClientRect(); if (e.clientY < b.top + b.height / 2) { k = i; break; } }
+  if (k < rows.length) { rows[k].classList.add('drop-before'); pdrag.before = rows[k].dataset.pid; } else if (rows.length) rows[rows.length - 1].classList.add('drop-after');
+});
+function endProjectDrag(commit) {
+  if (!pdrag) return; const d = pdrag; pdrag = null;
+  d.ghost.remove(); d.row.classList.remove('dragging'); document.body.classList.remove('is-dragging'); S.dragging = false;
+  document.querySelectorAll('.proj.drop-before,.proj.drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+  if (!commit) return;
+  const list = S.config.projects, me = list.find((p) => p.id === d.id); if (!me) return;
+  const rest = list.filter((p) => p.id !== d.id), at = d.before ? rest.findIndex((p) => p.id === d.before) : rest.length;
+  rest.splice(at < 0 ? rest.length : at, 0, me);
+  if (rest.every((p, i) => p === list[i])) return hooks.render();
+  S.config.projects = rest; saveConfigSoon({ projects: rest });
+}
+document.addEventListener('pointerup', () => endProjectDrag(true));
+document.addEventListener('pointercancel', () => endProjectDrag(false));
+document.addEventListener('keydown', (e) => { if (pdrag && e.key === 'Escape') endProjectDrag(false); });
+
+document.addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('.grip:not(.pgrip)'); if (!grip || e.button > 0) return;
   const row = grip.closest('.row'); if (!row) return;
   e.preventDefault(); closeMenu();
   const r = row.getBoundingClientRect(), ghost = row.cloneNode(true);
