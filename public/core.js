@@ -1,5 +1,5 @@
 // State, dates, saving/syncing. No DOM building here (see views.js / app.js).
-import { applyOps, emptyWeek, mondayOf, addDays, dowOf, dayStats, catOf } from '/ops.js';
+import { applyOps, emptyWeek, mondayOf, addDays, dowOf, dayStats, catOf, monthlyPending } from '/ops.js';
 export { applyOps, mondayOf, addDays, dowOf, dayStats, catOf };
 
 export const hooks = { render: () => {}, toast: () => {} };
@@ -175,7 +175,9 @@ export function ensureData() {
   const dates = S.view === 'day' ? [S.date] : S.view === 'week' ? [0, 1, 2, 3, 4].map((i) => addDays(S.weekStart, i)) : [];
   for (const d of dates) {
     if (d < today || isWeekend(d) || !weekLoaded(mondayOf(d))) continue;
-    if (!dayOf(d).seeded) dispatch(d, { op: 'seed', date: d });
+    const dd = dayOf(d);
+    if (!dd.seeded) dispatch(d, { op: 'seed', date: d });
+    else if (monthlyPending(d, dd, S.config.routine).length) dispatch(d, { op: 'seed', date: d, monthlyOnly: true });
   }
 }
 

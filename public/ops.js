@@ -103,6 +103,7 @@ export function normaliseWeek(doc) {
       tasks: (Array.isArray(v.tasks) ? v.tasks : []).map(cleanTask).filter((t) => t.id && t.text),
       note: clean(v.note, 2000),
       seeded: !!v.seeded,
+      mdone: Array.isArray(v.mdone) ? v.mdone.filter(validId).slice(0, 40) : [],
     };
   }
   return out;
@@ -113,12 +114,40 @@ function ensureDay(doc, date) {
 }
 const findIn = (day, id) => day.tasks.findIndex((t) => t.id === id);
 
+// ---- monthly reminders: routine.monthly = [{ id, text, time?, day: 1..31 | 'last' }] ----
+// A reminder for day N lands on the Nth of each month (clamped to the month's length). If that is a weekend it moves
+// forward to Monday; "last day" moves back to Friday, so it always appears on a working day.
+const pad2 = (n) => String(n).padStart(2, '0');
+function monthlyTarget(y, m, day) {
+  const dim = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const n = day === 'last' ? dim : Math.min(Math.max(parseInt(day, 10) || 1, 1), dim);
+  let iso = `${y}-${pad2(m + 1)}-${pad2(n)}`;
+  const w = dowOf(iso);
+  if (day === 'last') { if (w === 6) iso = addDays(iso, -1); else if (w === 0) iso = addDays(iso, -2); }
+  else if (w === 6) iso = addDays(iso, 2); else if (w === 0) iso = addDays(iso, 1);
+  return iso;
+}
+export function monthlyDue(date, day) {
+  const y = +date.slice(0, 4), m = +date.slice(5, 7) - 1;
+  return monthlyTarget(y, m, day) === date || monthlyTarget(m ? y : y - 1, (m + 11) % 12, day) === date;
+}
+export function monthlyTasksFor(date, routine) {
+  const stamp = date.replace(/-/g, '');
+  return ((routine && routine.monthly) || [])
+    .filter((it) => it && it.text && validId(it.id) && monthlyDue(date, it.day))
+    .map((it) => cleanTask({ id: (it.id + '-' + stamp).slice(0, 48), text: it.text, time: it.time || '', cat: it.cat || '', src: it.id }));
+}
+// monthly reminders due on this day that haven't been laid out yet (and weren't deleted by hand)
+export const monthlyPending = (date, day, routine) =>
+  monthlyTasksFor(date, routine).filter((t) => !(day.mdone || []).includes(t.src) && !day.tasks.some((x) => x.id === t.id || x.src === t.src));
+
 export function seedTasksFor(date, routine) {
   const items = (routine && routine[String(dowOf(date))]) || [];
   const stamp = date.replace(/-/g, '');
   return items
     .filter((it) => it && it.text && validId(it.id))
-    .map((it) => cleanTask({ id: (it.id + '-' + stamp).slice(0, 48), text: it.text, time: it.time || '', cat: it.cat || '', src: it.id }));
+    .map((it) => cleanTask({ id: (it.id + '-' + stamp).slice(0, 48), text: it.text, time: it.time || '', cat: it.cat || '', src: it.id }))
+    .concat(monthlyTasksFor(date, routine));
 }
 
 // Apply a list of ops to a week document (mutates and returns it).
@@ -206,12 +235,17 @@ export function applyOps(doc, ops, ctx) {
         // First view of a day: lay out that weekday's routine. Runs once per day (or on demand with addMissing).
         if (!inWeek(op.date)) break;
         const day = ensureDay(doc, op.date);
+        if (op.monthlyOnly) { // add just the monthly reminders that are due and haven't been laid out yet
+          for (const t of monthlyPending(op.date, day, routine)) { day.tasks.push(t); (day.mdone = day.mdone || []).push(t.src); }
+          break;
+        }
         if (day.seeded && !op.addMissing) break;
         for (const t of seedTasksFor(op.date, routine)) {
           const exists = day.tasks.some((x) => x.id === t.id || (op.addMissing && x.src === t.src));
           if (!exists) day.tasks.push(t);
         }
         day.seeded = true;
+        day.mdone = [...new Set([...(day.mdone || []), ...monthlyTasksFor(op.date, routine).map((t) => t.src)])];
         break;
       }
       default:

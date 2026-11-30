@@ -15,7 +15,7 @@
 //   config        {routine, projects, imported}
 //   auth          {salt, hash}  (PBKDF2-SHA256)
 
-import { stripNecessary, applyOps, normaliseWeek, emptyWeek, isMonday, validDate, addDays, validId } from '../public/ops.js';
+import { stripNecessary, applyOps, normaliseWeek, emptyWeek, isMonday, validDate, addDays, dowOf, validId, monthlyDue, cleanTask } from '../public/ops.js';
 import { DEFAULT_ROUTINE, DEFAULT_PROJECTS } from './defaults.js';
 
 const COOKIE = 'bal_session';
@@ -159,6 +159,16 @@ function cleanRoutine(r) {
       return o;
     }).filter((it) => it.text);
   }
+  // monthly reminders: { id, text, time?, day: 1..31 | 'last' }
+  out.monthly = (r && Array.isArray(r.monthly) ? r.monthly : []).slice(0, 60).map((it, i) => {
+    const o = {
+      id: validId(it && it.id) ? it.id : `mo${Date.now().toString(36)}${i}`.slice(0, 20),
+      text: stripNecessary(clean(it && it.text, 300)),
+      day: it && it.day === 'last' ? 'last' : Math.min(Math.max(parseInt(it && it.day, 10) || 1, 1), 31),
+    };
+    if (/^([01]\d|2[0-3]):[0-5]\d$/.test((it && it.time) || '')) o.time = it.time;
+    return o;
+  }).filter((it) => it.text);
   return out;
 }
 function cleanProjects(p) {
@@ -306,6 +316,103 @@ async function handlePurge(request, env, url) {
   return json({ removed });
 }
 
+// POST /api/series { from, src?, text, monthly? } — delete a task on <from> and every later copy of it:
+// copies share its routine id (src), or — for one-off tasks — its text. Routine tasks only repeat on the same weekday,
+// so the weekday is matched too (monthly reminders are matched on any day). The routine entry is removed so it isn't re-added.
+async function handleSeries(request, env, url) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+  const body = await readJson(request, url, 5000);
+  if (body.error) return body.error;
+  const from = String(body.data.from || ''); if (!validDate(from)) return json({ error: 'Bad date' }, 400);
+  const src = typeof body.data.src === 'string' ? body.data.src.slice(0, 60) : '';
+  const text = clean(body.data.text, 300).toLowerCase();
+  if (!src && !text) return json({ error: 'Nothing to match' }, 400);
+  const dow = dowOf(from);
+  const cur = await loadConfig(env);
+  const monthly = !!src && (cur.routine.monthly || []).some((m) => m.id === src);
+  const matches = (t) => (src ? t.src === src : !t.src && t.text.toLowerCase() === text);
+  let removed = 0, cursor;
+  do {
+    const page = await env.SCHEDULE.list({ prefix: 'wk:', cursor });
+    for (const k of page.keys) {
+      if (addDays(k.name.slice(3), 6) < from) continue;
+      const doc = normaliseWeek(await env.SCHEDULE.get(k.name, 'json'));
+      let n = 0;
+      for (const [date, day] of Object.entries(doc.days)) {
+        if (date < from || (!monthly && dowOf(date) !== dow)) continue;
+        const keep = day.tasks.filter((t) => !matches(t));
+        n += day.tasks.length - keep.length; day.tasks = keep;
+      }
+      if (n) { doc.ver = crypto.randomUUID(); await env.SCHEDULE.put(k.name, JSON.stringify(doc)); removed += n; }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  let routineChanged = false;
+  if (src) {
+    const raw = await env.SCHEDULE.get('config', 'json');
+    const next = { ...cur, routine: { ...cur.routine } };
+    for (const d of Object.keys(next.routine)) {
+      const before = next.routine[d].length; next.routine[d] = next.routine[d].filter((t) => t.id !== src);
+      if (next.routine[d].length !== before) routineChanged = true;
+    }
+    if (routineChanged || raw) await env.SCHEDULE.put('config', JSON.stringify(routineChanged || !raw ? next : cur));
+  }
+  return json({ removed, routineChanged });
+}
+
+// POST /api/repeat { from, text, time?, cat?, weekdays?:[1..5], monthDay?:1..31|'last' } — make a task repeat.
+// Adds it to the routine (so days you haven't opened yet get it) and to days that are already laid out, from <from> on.
+async function handleRepeat(request, env, url) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+  const body = await readJson(request, url, 5000);
+  if (body.error) return body.error;
+  const d = body.data, from = String(d.from || '');
+  const text = stripNecessary(clean(d.text, 300));
+  if (!validDate(from) || !text) return json({ error: 'Bad request' }, 400);
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(d.time || '') ? d.time : '';
+  const cat = ['meet', 'stock', 'plan', 'proj', 'gen'].includes(d.cat) ? d.cat : '';
+  const rnd = crypto.randomUUID().replace(/-/g, '').slice(0, 7);
+  const items = []; // { id, weekday?, monthly?, day? }
+  const monthDay = d.monthDay === 'last' ? 'last' : Math.min(Math.max(parseInt(d.monthDay, 10) || 0, 0), 31);
+  if (monthDay) items.push({ id: `mo${rnd}`, monthly: true, day: monthDay });
+  else for (const w of [...new Set((Array.isArray(d.weekdays) ? d.weekdays : []).map(Number))].filter((w) => w >= 1 && w <= 5)) items.push({ id: `r${rnd}${w}`, weekday: w });
+  if (!items.length) return json({ error: 'Pick at least one day' }, 400);
+  const cur = await loadConfig(env);
+  const routine = { ...cur.routine, monthly: [...(cur.routine.monthly || [])] };
+  const lowerText = text.toLowerCase();
+  const has = (list) => (list || []).some((x) => x.text.toLowerCase() === lowerText);
+  for (const it of items.slice()) {
+    if (has(it.monthly ? routine.monthly : routine[String(it.weekday)])) { items.splice(items.indexOf(it), 1); continue; } // already in the routine
+    const base = { id: it.id, text }; if (time) base.time = time; if (cat) base.cat = cat;
+    if (it.monthly) routine.monthly.push({ ...base, day: it.day });
+    else routine[String(it.weekday)] = [...(routine[String(it.weekday)] || []), base];
+  }
+  if (!items.length) return json({ added: 0, already: true });
+  await env.SCHEDULE.put('config', JSON.stringify({ ...cur, routine: cleanRoutine(routine) }));
+  const lower = text.toLowerCase(); let added = 0, cursor;
+  do {
+    const page = await env.SCHEDULE.list({ prefix: 'wk:', cursor });
+    for (const k of page.keys) {
+      if (addDays(k.name.slice(3), 6) < from) continue;
+      const doc = normaliseWeek(await env.SCHEDULE.get(k.name, 'json'));
+      let n = 0;
+      for (const [date, day] of Object.entries(doc.days)) {
+        if (date < from || !day.seeded) continue; // days that aren't laid out yet pick it up from the routine
+        for (const it of items) {
+          const due = it.monthly ? monthlyDue(date, it.day) : dowOf(date) === it.weekday;
+          if (!due || day.tasks.some((t) => t.src === it.id || (!t.src && t.text.toLowerCase() === lower) || t.text.toLowerCase() === lower)) continue;
+          day.tasks.push(cleanTask({ id: `${it.id}-${date.replace(/-/g, '')}`.slice(0, 48), text, time, cat, src: it.id }));
+          if (it.monthly) day.mdone = [...(day.mdone || []), it.id];
+          n++;
+        }
+      }
+      if (n) { doc.ver = crypto.randomUUID(); await env.SCHEDULE.put(k.name, JSON.stringify(doc)); added += n; }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return json({ added });
+}
+
 async function handlePassword(request, env, url, auth) {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   const body = await readJson(request, url, 2000);
@@ -327,6 +434,8 @@ async function handleApi(request, env, url, auth) {
     const p = url.pathname;
     if (p === '/api/config') return await handleConfig(request, env, url);
     if (p === '/api/weeks') return await handleWeeks(env, url);
+    if (p === '/api/repeat') return await handleRepeat(request, env, url);
+    if (p === '/api/series') return await handleSeries(request, env, url);
     if (p === '/api/purge') return await handlePurge(request, env, url);
     if (p === '/api/import') return await handleImport(request, env, url);
     if (p === '/api/password') return await handlePassword(request, env, url, auth);

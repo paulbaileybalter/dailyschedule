@@ -139,7 +139,19 @@ function taskMenu(btn) {
     { cats: true, cur: catOf(t), fn: (c) => upd(date, id, { cat: c === t.cat ? '' : c }) },
     { sep: true },
     { label: 'Delete task', danger: true, fn: () => deleteTask(date, id) },
+    !(t.src || '').startsWith('p:') && { label: 'Repeat this task…', fn: () => openRepeat(date, id) },
+    !(t.src || '').startsWith('p:') && { label: 'Delete this & all future copies', danger: true, fn: () => deleteSeries(date, id) },
   ].filter(Boolean));
+}
+async function deleteSeries(date, id) {
+  const t = findTask(date, id); if (!t) return;
+  const monthly = (S.config.routine.monthly || []).some((m) => m.id === t.src);
+  const when = monthly ? 'every future month' : t.src ? 'every future ' + new Date(date + 'T00:00:00Z').toLocaleDateString('en-AU', { weekday: 'long', timeZone: 'UTC' }) : 'every future ' + new Date(date + 'T00:00:00Z').toLocaleDateString('en-AU', { weekday: 'long', timeZone: 'UTC' }) + ' that has the same task';
+  if (!confirm(`Delete “${t.text}” from this day and ${when}?\n\nIt will also be removed from your routine so it isn't added again. Days before this one are not changed.`)) return;
+  toast('Deleting…'); await flush();
+  const r = await api('/api/series', { method: 'POST', body: { from: date, src: t.src || '', text: t.text } });
+  if (!r.ok) return toast('Could not delete — please try again');
+  location.reload();
 }
 function editDoneTime(date, id) {
   const t = findTask(date, id); if (!t || !t.done) return;
@@ -296,17 +308,29 @@ const modalEl = $('#modal');
 const closeModal = () => { modalEl.innerHTML = ''; S.modal = null; };
 function openRoutine() { S.modal = { type: 'routine', day: Math.min(Math.max(dowOf(S.date), 1), 5), draft: structuredClone(S.config.routine) }; renderModal(); }
 const DN = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+const ord = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const dayOpts = (sel) => [...Array(31)].map((_, i) => `<option value="${i + 1}"${sel === i + 1 ? ' selected' : ''}>${ord(i + 1)}</option>`).join('') + `<option value="last"${sel === 'last' ? ' selected' : ''}>Last day</option>`;
 function renderModal() {
   const m = S.modal; if (!m) return;
   if (m.type === 'routine') {
     const items = m.draft[m.day] || (m.draft[m.day] = []);
     modalEl.innerHTML = `<div class="modal-back" data-act="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="Weekly routine">
       <div class="mhead"><div><div class="kicker">Weekly routine</div><h3>What lands on each day automatically</h3></div><span class="sp"></span><button class="btn ghost icon" data-act="modal-close" aria-label="Close">✕</button></div>
-      <p class="mhint">These are added to a day the first time you open it. Changing the routine never alters days that already exist.</p>
-      <nav class="tabs small">${[1, 2, 3, 4, 5].map((d) => `<button class="tab" data-act="r-day" data-d="${d}" aria-selected="${d === m.day}">${DN[d].slice(0, 3)}</button>`).join('')}</nav>
-      <ul class="rlist">${items.map((it, i) => `<li class="rrow" data-i="${i}"><span class="num">${i + 1}</span><input class="rt" data-f="text" value="${esc(it.text)}" maxlength="300" aria-label="Task"><input class="rtime" type="time" data-f="time" value="${it.time || ''}" aria-label="Time (optional)"><button data-act="r-up" aria-label="Move up">↑</button><button data-act="r-down" aria-label="Move down">↓</button><button data-act="r-del" aria-label="Remove">✕</button></li>`).join('')}</ul>
-      <div class="radd"><input id="radd" data-ra placeholder="Add a ${DN[m.day]} task…" maxlength="300"><button class="btn" data-act="r-add">Add</button></div>
+      <p class="mhint">${m.day === 'monthly' ? 'Monthly reminders appear on the chosen day of every month. If that day is a weekend, it moves to the Monday (“Last day” moves back to the Friday).' : 'These are added to a day the first time you open it. Changing the routine never alters days that already exist.'}</p>
+      <nav class="tabs small">${[1, 2, 3, 4, 5, 'monthly'].map((d) => `<button class="tab" data-act="r-day" data-d="${d}" aria-selected="${d === m.day}">${d === 'monthly' ? 'Monthly' : DN[d].slice(0, 3)}</button>`).join('')}</nav>
+      <ul class="rlist">${items.map((it, i) => `<li class="rrow" data-i="${i}"><span class="num">${i + 1}</span><input class="rt" data-f="text" value="${esc(it.text)}" maxlength="300" aria-label="Task">${m.day === 'monthly' ? `<select class="rday" data-f="day" aria-label="Day of month">${dayOpts(it.day)}</select>` : ''}<input class="rtime" type="time" data-f="time" value="${it.time || ''}" aria-label="Time (optional)"><button data-act="r-up" aria-label="Move up">↑</button><button data-act="r-down" aria-label="Move down">↓</button><button data-act="r-del" aria-label="Remove">✕</button></li>`).join('')}</ul>
+      <div class="radd">${m.day === 'monthly' ? `<select id="raddday" class="rday" aria-label="Day of month">${dayOpts(1)}</select>` : ''}<input id="radd" data-ra placeholder="${m.day === 'monthly' ? 'Add a monthly reminder, e.g. Send KPI reminder email…' : `Add a ${DN[m.day]} task…`}" maxlength="300"><button class="btn" data-act="r-add">Add</button></div>
       <div class="mfoot"><span class="sp"></span><button class="btn ghost" data-act="modal-close">Cancel</button><button class="btn primary" data-act="r-save">Save routine</button></div></div></div>`;
+  } else if (m.type === 'repeat') {
+    const dow = (d) => new Date(m.date + 'T00:00:00Z').getUTCDay() === d;
+    modalEl.innerHTML = `<div class="modal-back" data-act="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="Repeat task" style="width:min(460px,100%)">
+      <div class="mhead"><div><div class="kicker">Repeat</div><h3>${esc(m.text)}</h3></div><span class="sp"></span><button class="btn ghost icon" data-act="modal-close" aria-label="Close">✕</button></div>
+      <label class="rp-opt"><input type="radio" name="rpmode" data-rp="mode" value="weekly" ${m.mode === 'weekly' ? 'checked' : ''}> <b>Every week</b></label>
+      <div class="rp-days" ${m.mode === 'weekly' ? '' : 'data-off'}>${[1, 2, 3, 4, 5].map((d) => `<label><input type="checkbox" data-rp="wd" value="${d}" ${m.weekdays.includes(d) ? 'checked' : ''}><span>${DN[d].slice(0, 3)}</span></label>`).join('')}</div>
+      <label class="rp-opt"><input type="radio" name="rpmode" data-rp="mode" value="monthly" ${m.mode === 'monthly' ? 'checked' : ''}> <b>Every month on the</b> <select class="rday" data-rp="md">${dayOpts(m.monthDay)}</select></label>
+      <p class="mhint">${m.mode === 'monthly' ? 'If that day is a weekend it moves to the Monday (“Last day” moves back to the Friday).' : 'Added to the chosen weekdays from today on, and to your routine.'} Days before this one are not changed.</p>
+      ${m.error ? `<div class="err">${esc(m.error)}</div>` : ''}
+      <div class="mfoot"><span class="sp"></span><button class="btn ghost" data-act="modal-close">Cancel</button><button class="btn primary" data-act="rp-save">Create repeat</button></div></div></div>`;
   } else if (m.type === 'password') {
     modalEl.innerHTML = `<div class="modal-back" data-act="modal-bg"><form class="modal" id="pwform" style="width:min(420px,100%)"><div class="mhead"><div><div class="kicker">Security</div><h3>Change password</h3></div><span class="sp"></span><button type="button" class="btn ghost icon" data-act="modal-close" aria-label="Close">✕</button></div>
       <label class="field"><span>Current password</span><input type="password" name="cur" autocomplete="current-password" required></label>
@@ -315,12 +339,35 @@ function renderModal() {
       ${m.error ? `<div class="err">${esc(m.error)}</div>` : ''}<div class="mfoot"><span class="sp"></span><button type="button" class="btn ghost" data-act="modal-close">Cancel</button><button class="btn primary">Change password</button></div></form></div>`;
   }
 }
+function openRepeat(date, id) {
+  const t = findTask(date, id); if (!t) return;
+  const d = new Date(date + 'T00:00:00Z');
+  S.modal = { type: 'repeat', date, id, text: t.text, time: t.time || '', cat: t.cat || '', mode: 'weekly', weekdays: [Math.min(Math.max(d.getUTCDay(), 1), 5)], monthDay: d.getUTCDate() };
+  renderModal();
+}
+async function saveRepeat() {
+  const m = S.modal; if (!m || m.type !== 'repeat') return;
+  const body = { from: m.date, text: m.text, time: m.time, cat: m.cat };
+  if (m.mode === 'monthly') body.monthDay = m.monthDay; else body.weekdays = m.weekdays;
+  if (m.mode === 'weekly' && !m.weekdays.length) { m.error = 'Pick at least one day.'; return renderModal(); }
+  await flush();
+  const r = await api('/api/repeat', { method: 'POST', body });
+  if (!r.ok) { m.error = (r.data && r.data.error) || 'Something went wrong.'; return renderModal(); }
+  location.reload();
+}
+modalEl.addEventListener('change', (e) => {
+  const m = S.modal, k = e.target.dataset && e.target.dataset.rp; if (!m || m.type !== 'repeat' || !k) return;
+  if (k === 'mode') m.mode = e.target.value;
+  else if (k === 'wd') { const v = +e.target.value; m.weekdays = e.target.checked ? [...new Set([...m.weekdays, v])] : m.weekdays.filter((x) => x !== v); return; }
+  else if (k === 'md') { m.monthDay = e.target.value === 'last' ? 'last' : +e.target.value; m.mode = 'monthly'; }
+  renderModal();
+});
 function openPassword() { S.modal = { type: 'password' }; renderModal(); }
 modalEl.addEventListener('input', (e) => {
   const m = S.modal; if (!m || m.type !== 'routine') return;
   const row = e.target.closest('.rrow'); if (!row || !e.target.dataset.f) return;
   const it = m.draft[m.day][+row.dataset.i]; const v = e.target.value;
-  if (e.target.dataset.f === 'time') { if (v) it.time = v; else delete it.time; } else it.text = v;
+  if (e.target.dataset.f === 'time') { if (v) it.time = v; else delete it.time; } else if (e.target.dataset.f === 'day') it.day = v === 'last' ? 'last' : +v; else it.text = v;
 });
 modalEl.addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target; const m = S.modal;
@@ -330,14 +377,14 @@ modalEl.addEventListener('submit', async (e) => {
 });
 function routineAct(act, el) {
   const m = S.modal, list = m.draft[m.day], row = el.closest('.rrow'), i = row ? +row.dataset.i : -1;
-  if (act === 'r-day') m.day = +el.dataset.d;
+  if (act === 'r-day') m.day = el.dataset.d === 'monthly' ? 'monthly' : +el.dataset.d;
   else if (act === 'r-up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
   else if (act === 'r-down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
   else if (act === 'r-del') list.splice(i, 1);
-  else if (act === 'r-add') { const inp = $('#radd'); const p = parseTime(inp.value); if (p.text) { const it = { id: 'x' + uid().slice(1, 9), text: p.text }; if (p.time) it.time = p.time; list.push(it); } }
+  else if (act === 'r-add') { const inp = $('#radd'); const p = parseTime(inp.value); if (p.text) { const it = { id: 'x' + uid().slice(1, 9), text: p.text }; if (p.time) it.time = p.time; if (m.day === 'monthly') { const dv = $('#raddday').value; it.day = dv === 'last' ? 'last' : +dv; it.id = 'mo' + uid().slice(1, 9); } list.push(it); } }
   else if (act === 'r-save') {
-    const clean = {}; for (const d of [1, 2, 3, 4, 5]) clean[d] = (m.draft[d] || []).filter((x) => x.text.trim());
-    S.config.routine = clean; saveConfigSoon({ routine: clean }); closeModal(); toast('Routine saved — it applies to days you open from now on'); return;
+    const clean = {}; for (const d of [1, 2, 3, 4, 5, 'monthly']) clean[d] = (m.draft[d] || []).filter((x) => x.text.trim());
+    S.config.routine = clean; saveConfigSoon({ routine: clean }); closeModal(); toast('Routine saved — it applies to days you open from now on'); ensureData(); return;
   }
   renderModal(); if (act === 'r-add') $('#radd').focus();
 }
@@ -370,6 +417,7 @@ document.addEventListener('click', (e) => {
   const act = el.dataset.act, row = el.closest('.row');
   if (act === 'modal-bg') { if (e.target === el) closeModal(); return; }
   if (act === 'modal-close') return closeModal();
+  if (act === 'rp-save') return saveRepeat();
   if (act.startsWith('r-')) return routineAct(act, el);
   switch (act) {
     case 'view': return setView(el.dataset.view);
