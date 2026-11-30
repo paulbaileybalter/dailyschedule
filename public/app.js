@@ -455,7 +455,7 @@ document.addEventListener('click', (e) => {
     case 'proj-today': { const pr = S.config.projects.find((p) => p.id === el.closest('.proj').dataset.pid); addTask(S.date, { text: pr.text, src: 'p:' + pr.id, cat: 'proj' }); return; }
     case 'proj-menu': return projMenu(el);
     case 'proj-new': { const i = $('[data-pa]'); if (i) { i.scrollIntoView({ block: 'nearest' }); i.focus(); } return; }
-    case 'proj-add': { const inp = el.previousElementSibling; const v = inp.value.trim(); if (!v) return; inp.value = ''; S.config.projects.push({ id: 'p' + uid().slice(1, 9), text: v, done: false }); return saveConfigSoon({ projects: S.config.projects }); }
+    case 'proj-add': { const inp = el.previousElementSibling; const v = inp.value.trim(); if (!v) return; inp.value = ''; S.config.projects.unshift({ id: 'p' + uid().slice(1, 9), text: v, done: false }); const sd = $('.cols > aside'); if (sd) sd.scrollTop = 0; toast('Project added'); return saveConfigSoon({ projects: S.config.projects }); }
   }
 });
 
