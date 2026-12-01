@@ -338,3 +338,8 @@ i.mk{display:inline-grid;width:18px;height:18px;vertical-align:middle;transform:
 .proj.dragging{opacity:.3}
 .proj.drop-before{box-shadow:0 -3px 0 var(--teal)}.proj.drop-after{box-shadow:0 3px 0 var(--teal)}
 .ghost.proj{border-radius:10px}
+
+.rrow .rgrip{margin-left:0;width:18px;height:30px}
+.rrow.dragging{opacity:.3}
+.rrow.drop-before{box-shadow:0 -3px 0 var(--teal)}.rrow.drop-after{box-shadow:0 3px 0 var(--teal)}
+.rrow.ghost{border:1px solid var(--teal);border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.2)}

@@ -318,7 +318,7 @@ function renderModal() {
       <div class="mhead"><div><div class="kicker">Weekly routine</div><h3>What lands on each day automatically</h3></div><span class="sp"></span><button class="btn ghost icon" data-act="modal-close" aria-label="Close">✕</button></div>
       <p class="mhint">${m.day === 'monthly' ? 'Monthly reminders appear on the chosen day of every month. If that day is a weekend, it moves to the Monday (“Last day” moves back to the Friday).' : 'These are added to a day the first time you open it. Changing the routine never alters days that already exist.'}</p>
       <nav class="tabs small">${[1, 2, 3, 4, 5, 'monthly'].map((d) => `<button class="tab" data-act="r-day" data-d="${d}" aria-selected="${d === m.day}">${d === 'monthly' ? 'Monthly' : DN[d].slice(0, 3)}</button>`).join('')}</nav>
-      <ul class="rlist">${items.map((it, i) => `<li class="rrow" data-i="${i}"><span class="num">${i + 1}</span><input class="rt" data-f="text" value="${esc(it.text)}" maxlength="300" aria-label="Task">${m.day === 'monthly' ? `<select class="rday" data-f="day" aria-label="Day of month">${dayOpts(it.day)}</select>` : ''}<input class="rtime" type="time" data-f="time" value="${it.time || ''}" aria-label="Time (optional)"><button data-act="r-up" aria-label="Move up">↑</button><button data-act="r-down" aria-label="Move down">↓</button><button data-act="r-del" aria-label="Remove">✕</button></li>`).join('')}</ul>
+      <ul class="rlist">${items.map((it, i) => `<li class="rrow" data-i="${i}"><span class="grip rgrip" title="Drag to reorder" aria-hidden="true">${I.grip}</span><span class="num">${i + 1}</span><input class="rt" data-f="text" value="${esc(it.text)}" maxlength="300" aria-label="Task">${m.day === 'monthly' ? `<select class="rday" data-f="day" aria-label="Day of month">${dayOpts(it.day)}</select>` : ''}<input class="rtime" type="time" data-f="time" value="${it.time || ''}" aria-label="Time (optional)"><button data-act="r-del" aria-label="Remove">✕</button></li>`).join('')}</ul>
       <div class="radd">${m.day === 'monthly' ? `<select id="raddday" class="rday" aria-label="Day of month">${dayOpts(1)}</select>` : ''}<input id="radd" data-ra placeholder="${m.day === 'monthly' ? 'Add a monthly reminder, e.g. Send KPI reminder email…' : `Add a ${DN[m.day]} task…`}" maxlength="300"><button class="btn" data-act="r-add">Add</button></div>
       <div class="mfoot"><span class="sp"></span><button class="btn ghost" data-act="modal-close">Cancel</button><button class="btn primary" data-act="r-save">Save routine</button></div></div></div>`;
   } else if (m.type === 'repeat') {
@@ -378,8 +378,6 @@ modalEl.addEventListener('submit', async (e) => {
 function routineAct(act, el) {
   const m = S.modal, list = m.draft[m.day], row = el.closest('.rrow'), i = row ? +row.dataset.i : -1;
   if (act === 'r-day') m.day = el.dataset.d === 'monthly' ? 'monthly' : +el.dataset.d;
-  else if (act === 'r-up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
-  else if (act === 'r-down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
   else if (act === 'r-del') list.splice(i, 1);
   else if (act === 'r-add') { const inp = $('#radd'); const p = parseTime(inp.value); if (p.text) { const it = { id: 'x' + uid().slice(1, 9), text: p.text }; if (p.time) it.time = p.time; if (m.day === 'monthly') { const dv = $('#raddday').value; it.day = dv === 'last' ? 'last' : +dv; it.id = 'mo' + uid().slice(1, 9); } list.push(it); } }
   else if (act === 'r-save') {
@@ -495,6 +493,41 @@ document.addEventListener('input', (e) => {
 
 /* ---------- drag & drop (works with mouse and touch) ---------- */
 let drag = null;
+/* ---------- drag to reorder the routine list ---------- */
+let rdrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('.rgrip'); if (!grip || e.button > 0) return;
+  const row = grip.closest('.rrow'); if (!row) return;
+  e.preventDefault();
+  const r = row.getBoundingClientRect(), ghost = row.cloneNode(true);
+  ghost.classList.add('ghost'); Object.assign(ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', pointerEvents: 'none', zIndex: 400, background: '#fff', padding: '4px 6px' });
+  document.body.appendChild(ghost); row.classList.add('dragging');
+  rdrag = { from: +row.dataset.i, row, ghost, dx: e.clientX - r.left, dy: e.clientY - r.top, at: +row.dataset.i, box: row.closest('.rlist') };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!rdrag) return;
+  rdrag.ghost.style.left = e.clientX - rdrag.dx + 'px'; rdrag.ghost.style.top = e.clientY - rdrag.dy + 'px';
+  const bx = rdrag.box.getBoundingClientRect(); // list scrolls inside the modal: nudge it near the edges
+  const sc = rdrag.box.scrollHeight > rdrag.box.clientHeight ? rdrag.box : rdrag.box.closest('.modal');
+  if (sc) { const sb = sc.getBoundingClientRect(); if (e.clientY < sb.top + 30) sc.scrollTop -= 10; else if (e.clientY > sb.bottom - 30) sc.scrollTop += 10; }
+  const rows = [...rdrag.box.querySelectorAll('.rrow')];
+  rows.forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+  let k = rows.length;
+  for (let i = 0; i < rows.length; i++) { const b = rows[i].getBoundingClientRect(); if (e.clientY < b.top + b.height / 2) { k = i; break; } }
+  rdrag.at = k; // insert before original index k
+  if (k < rows.length) rows[k].classList.add('drop-before'); else rows[rows.length - 1].classList.add('drop-after');
+});
+function endRoutineDrag(commit) {
+  if (!rdrag) return; const d = rdrag; rdrag = null; d.ghost.remove();
+  if (commit && S.modal && S.modal.type === 'routine') {
+    const list = S.modal.draft[S.modal.day], [it] = list.splice(d.from, 1);
+    list.splice(d.at > d.from ? d.at - 1 : d.at, 0, it);
+  }
+  if (S.modal && S.modal.type === 'routine') renderModal();
+}
+document.addEventListener('pointerup', () => endRoutineDrag(true));
+document.addEventListener('pointercancel', () => endRoutineDrag(false));
+
 /* ---------- drag to reorder projects ---------- */
 let pdrag = null;
 document.addEventListener('pointerdown', (e) => {
